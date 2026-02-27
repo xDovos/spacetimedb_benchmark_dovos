@@ -6,11 +6,12 @@ use std::ops::{Sub, SubAssign};
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 use spacetimedb_sdk::{DbContext, Table, Timestamp};
+use rand::{random, Rng};
 
 fn main() {
     // The URI of the SpacetimeDB instance hosting our chat module.
     let host: String = env::var("SPACETIMEDB_HOST").unwrap_or("https://maincloud.spacetimedb.com".to_string());
-
+    // let host: String = env::var("SPACETIMEDB_HOST").unwrap_or("http://127.0.0.1:3000".to_string());
     // The module name we chose when we published our module.
     let db_name: String = env::var("SPACETIMEDB_DB_NAME").unwrap_or("dovosbenchmark".to_string());
 
@@ -22,11 +23,14 @@ fn main() {
         .on_connect(|ctx, id, _| {
             // Subscribe to the person table
             ctx.subscription_builder()
-                .on_applied(|_ctx| println!("Subscripted to the person table"))
+                .on_applied(|ctx| {
+                    ctx.subscription_builder()
+                        .add_query(|q| q.from.bank().r#where(|x| {x.acc_id.eq(ctx.db.account().user_id().find(&ctx.identity()).unwrap().acc_id)}))
+                        .subscribe();
+                    println!("Subscripted to the person table")})
                 .on_error(|_ctx, e| eprintln!("There was an error when subscring to the person table: {e}"))
-                .add_query(|q| q.from.bank())
                 .add_query(|q| q.from.benchmark_schedule())
-                .add_query(|q| q.from.account().r#where(|x| {x.user_id.eq(id)}))
+                .add_query(|q| q.from.account())
                 .subscribe();
             println!("Connected to SpacetimeDB");
         })
@@ -54,7 +58,7 @@ fn main() {
         }
         else if conn.db.benchmark_schedule().count() != 0{
             benchmark(&conn);
-            sleep(Duration::from_micros(10000))
+            sleep(Duration::from_micros(5))
         } else {
             sleep(Duration::from_millis(100))
             //println!("Press any key to exit...");
@@ -67,9 +71,13 @@ fn main() {
 }
 
 fn benchmark(conn: &DbConnection) {
-    let self_id = conn.db.account().user_id().find(&conn.identity()).unwrap();
-    let target = conn.db.bank().iter().filter(|bank| bank.acc_id != self_id.acc_id && bank.acc_id != 1).min_by_key(|bank| bank.amount).unwrap().acc_id;
-    match conn.reducers.transfer_money(target, 1u64){
+    if conn.db.bank().acc_id().find(&conn.db.account().user_id().find(&conn.identity()).unwrap().acc_id).unwrap().amount == 0{
+        println!("account's amount is not >= 1");
+        return;
+    }
+    let targets = conn.db.account().iter().filter(|account| account.user_id != conn.identity() && account.acc_id != 1).collect::<Vec<_>>();
+    let index = rand::rng().random_range(0..targets.len());
+    match conn.reducers.transfer_money(targets[index].acc_id, 1u64){
         Ok(_) => {}
         Err(e) => { println!("{}",e) }
     }
